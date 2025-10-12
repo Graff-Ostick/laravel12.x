@@ -26,4 +26,16 @@ class ImportRequest extends FormRequest
             'catalog_file' => ['required', 'file', 'mimes:xlsx', new MaxUploadSizeRule()],
         ];
     }
+
+    /**
+     * Get the custom validation messages for the defined rules.
+     *
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'catalog_file.mimes' => 'Please upload a valid file. Only .xlsx files are allowed.',
+        ];
+    }
 }

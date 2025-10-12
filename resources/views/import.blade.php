@@ -16,8 +16,8 @@
                 <form id="import-form" enctype="multipart/form-data">
                     @csrf
                     <div class="mb-3">
-                        <label for="catalog_file" class="form-label">Select .xlsx or .csv file</label>
-                        <input class="form-control" type="file" id="catalog_file" name="catalog_file" accept=".xlsx,.csv">
+                        <label for="catalog_file" class="form-label">Select .xlsx file</label>
+                        <input class="form-control" type="file" id="catalog_file" name="catalog_file" accept=".xlsx">
                     </div>
                     <button type="submit" class="btn btn-primary">Upload and Import</button>
                 </form>
@@ -56,7 +56,9 @@
                 method: 'POST',
                 body: formData,
                 headers: {
-                    'X-CSRF-TOKEN': document.querySelector('input[name="_token"]').value
+                    'X-CSRF-TOKEN': document.querySelector('input[name="_token"]').value,
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest'
                 }
             })
             .then(response => {
@@ -70,6 +72,7 @@
                 pollStatus(data.jobId);
             })
             .catch(error => {
+                console.log('Error caught in frontend:', error); // Added for debugging
                 statusDiv.className = 'alert alert-danger';
                 let errorMessage = 'An error occurred.';
                 if (error.errors && error.errors.catalog_file) {
@@ -78,7 +81,6 @@
                     errorMessage = error.message;
                 }
                 statusDiv.textContent = `Error: ${errorMessage}`;
-                progressSection.style.display = 'none';
             });
         });
 
@@ -98,7 +100,7 @@
 
                         if (data.status === 'completed' || data.status === 'failed') {
                             clearInterval(interval);
-                            
+
                             if (data.status === 'completed') {
                                 statusDiv.className = 'alert alert-success';
                                 statusDiv.textContent = 'Import Complete!';

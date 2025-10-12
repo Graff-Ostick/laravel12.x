@@ -7,6 +7,7 @@ use App\Jobs\ProcessCatalogImport;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class ImportController extends Controller
@@ -24,12 +25,19 @@ class ImportController extends Controller
      */
     public function handleUpload(ImportRequest $request): JsonResponse
     {
-        $path = $request->file('catalog_file')->store('imports');
-        $importId = (string) Str::uuid();
+        try {
+            $path = $request->file('catalog_file')->store('imports');
+            $importId = (string) Str::uuid();
 
-        ProcessCatalogImport::dispatch($path, $importId);
+            ProcessCatalogImport::dispatch($path, $importId);
 
-        return response()->json(['jobId' => $importId]);
+            return response()->json(['jobId' => $importId]);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'message' => 'The given data was invalid.',
+                'errors' => $e->errors(),
+            ], 422);
+        }
     }
 
     /**
