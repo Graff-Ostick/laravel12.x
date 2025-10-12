@@ -1,248 +1,340 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Imports;
 
 use App\Models\Category;
 use App\Models\Product;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use Maatwebsite\Excel\Concerns\RemembersRowNumber;
 use Maatwebsite\Excel\Concerns\ToModel;
 use Maatwebsite\Excel\Concerns\WithBatchInserts;
 use Maatwebsite\Excel\Concerns\WithChunkReading;
-use Maatwebsite\Excel\Concerns\WithHeadingRow;
-use Maatwebsite\Excel\Concerns\WithUpserts;
-use Illuminate\Support\Facades\Log;
 use Maatwebsite\Excel\Concerns\WithEvents;
 use Maatwebsite\Excel\Events\BeforeImport;
 
-class ProductsImport implements ToModel, WithHeadingRow, WithChunkReading, WithBatchInserts, WithUpserts, WithEvents
+class ProductsImport implements ToModel, WithChunkReading, WithBatchInserts, WithEvents
 {
+    use RemembersRowNumber;
+
     private int $importedCount = 0;
     private int $skippedCount = 0;
-    private int $updatedCount = 0;
-    private $existingSkus;
+    private int $duplicateCount = 0;
+    private array $skippedRowNumbers = [];
+    private ?Collection $existingSkus = null;
+
+    // --- Stateful properties for dynamic column mapping ---
+    private ?array $columnMap = null;
+    private ?int $referenceColumnIndex = null; // This will hold the index for the SKU column
 
     public function registerEvents(): array
     {
         return [
-            BeforeImport::class => function(BeforeImport $event) {
+            BeforeImport::class => function (BeforeImport $event) {
                 $this->existingSkus = Product::pluck('sku')->flip();
             }
         ];
     }
 
-    /**
-     * @return string|array
-     */
-    public function uniqueBy()
+    public function model(array $row): ?Product
     {
-        return 'sku';
+        $rowValues = array_values($row);
+
+        if ($this->columnMap === null) {
+            $this->initializeColumnMap($rowValues);
+            if ($this->columnMap === null) {
+                $this->skipRow($row, 'Could not initialize column map.');
+                return null;
+            }
+        }
+
+        $currentMap = $this->handleShiftDetection($rowValues);
+        if ($currentMap === null) {
+            $this->skipRow($row, 'Shift detection failed and could not recover.');
+            return null;
+        }
+
+        $productData = $this->extractDataFromRow($rowValues, $currentMap);
+
+        if (empty($productData->sku) || empty($productData->price) || empty($productData->name)) {
+            $this->skipRow((array)$productData, 'Missing required fields (SKU, Price, or Name).');
+            return null;
+        }
+
+        if ($this->existingSkus->has($productData->sku)) {
+            $this->duplicateCount++;
+            Log::info('Skipped row #' . $this->getRowNumber() . ' due to duplicate SKU: ' . $productData->sku);
+            return null;
+        }
+
+        try {
+            $this->importedCount++;
+            $this->existingSkus->put($productData->sku, true);
+
+            return $this->createProductFromData($productData);
+        } catch (\Throwable $e) {
+            $this->skipRow((array)$productData, 'Error during product creation: ' . $e->getMessage());
+            return null;
+        }
     }
 
     // --- Data Profile / Validator Methods ---
 
-    private function looksLikeSku($value): bool
+    private function createProductFromData(object $data): Product
     {
-        if (!is_string($value) && !is_numeric($value)) return false;
-        $value = (string) $value;
-        // SKU is alphanumeric, hyphens, slashes, no spaces, between 5 and 25 chars.
-        // It should contain at least one digit, or be a mix of letters and numbers.
-        // Purely alphabetic strings are less likely to be SKUs and more likely brand names.
-        $isAlphanumeric = preg_match('/^[a-zA-Z0-9\/-]+$/', $value);
-        $hasDigit = preg_match('/\d/', $value);
-        $hasLetter = preg_match('/[a-zA-Z]/', $value);
+        $category = Category::firstOrCreate(['name' => trim((string)$data->categoryName)]);
 
-        $isValidLength = strlen($value) >= 5 && strlen($value) <= 25;
+        return new Product([
+            'category_id' => $category->id,
+            'brand' => trim((string)$data->brand),
+            'name' => trim((string)$data->name),
+            'sku' => $data->sku,
+            'description' => trim((string)$data->description),
+            'price' => (float)str_replace([' ', ','], ['.', '.'], (string)$data->price),
+            'warranty' => '',
+            'availability' => '',
+        ]);
+    }
 
-        // Require alphanumeric, and either has a digit, or has both letters and numbers.
-        // This helps exclude purely alphabetic brand names.
+    private function looksLikeSku(mixed $value): bool
+    {
+        if (!is_string($value) && !is_numeric($value)) {
+            return false;
+        }
+
+        $cleanedValue = preg_replace('/^[-_\s]+/', '', trim((string)$value));
+
+        $isAlphanumeric = (bool)preg_match('/^[a-zA-Z0-9\/-]+$/', $cleanedValue);
+        $hasDigit = (bool)preg_match('/\d/', $cleanedValue);
+        $hasLetter = (bool)preg_match('/[a-zA-Z]/', $cleanedValue);
+        $isValidLength = mb_strlen($cleanedValue) >= 5 && mb_strlen($cleanedValue) <= 25;
+
         return $isAlphanumeric && $isValidLength && ($hasDigit || ($hasLetter && $hasDigit));
     }
 
-    private function looksLikePrice($value): bool
+    private function looksLikePrice(mixed $value): bool
     {
-        if (!is_string($value) && !is_numeric($value)) return false;
-        $value = (string) $value;
-        // Clean price string: remove spaces, replace comma with dot
-        $cleanedValue = str_replace([' ', ','], ['', '.'], $value);
-        // Price is numeric, can be float, and likely greater than 0.
+        if (!is_string($value) && !is_numeric($value)) {
+            return false;
+        }
+        $cleanedValue = str_replace([' ', ','], ['', '.'], (string)$value);
         return is_numeric($cleanedValue) && (float)$cleanedValue > 0;
     }
 
-    private function looksLikeBrand($value): bool
+    private function looksLikeBrand(mixed $value): bool
     {
-        if (!is_string($value) || empty(trim($value))) {
+        if (!is_string($value) || empty(trim((string)$value))) {
             return false;
         }
-
-        // Rule 1: Word count must be low
         if (str_word_count($value) > 3) {
             return false;
         }
-
-        // Rule 2: Should not contain digits
         if (preg_match('/\d/', $value)) {
             return false;
         }
-
-        // Rule 3: It should have at least one letter.
-        if (!preg_match('/[a-zA-Zа-яА-Я]/u', $value)) {
+        if (!preg_match('/[a-zA-Z]/', $value)) {
             return false;
         }
-
+        if (preg_match('/[а-яА-Я]/u', $value)) {
+            return false;
+        }
         return true;
     }
 
-    private function findDataByProfile(array $rowValues, callable $profile, array &$usedIndices): ?array // Returns [value, index]
+    // --- Initialization & Shift Detection ---
+
+    private function initializeColumnMap(array $rowValues): void
+    {
+        $usedIndices = [];
+        $map = [];
+
+        // 1. Find SKU and Price (strong patterns).
+        $foundSku = $this->findDataByProfile($rowValues, [$this, 'looksLikeSku'], $usedIndices);
+        if ($foundSku === null) {
+            $this->columnMap = null;
+            return;
+        }
+        $map['sku'] = $foundSku[1];
+        $usedIndices[] = $foundSku[1];
+        $this->referenceColumnIndex = $foundSku[1];
+
+        $foundPrice = $this->findDataByProfile($rowValues, [$this, 'looksLikePrice'], $usedIndices);
+        if ($foundPrice !== null) {
+            $map['price'] = $foundPrice[1];
+            $usedIndices[] = $foundPrice[1];
+        }
+
+        // 2. Find Description (longest string).
+        $longestString = '';
+        $longestStringIndex = -1;
+        foreach ($rowValues as $index => $value) {
+            if (!in_array($index, $usedIndices) && is_string($value) && mb_strlen($value) > mb_strlen($longestString)) {
+                $longestString = $value;
+                $longestStringIndex = $index;
+            }
+        }
+        if ($longestStringIndex !== -1 && str_word_count($longestString) > 5) {
+            $map['description'] = $longestStringIndex;
+            $usedIndices[] = $longestStringIndex;
+        }
+
+        // 3. Score and find Brand and Name.
+        $candidates = array_filter(
+            $rowValues,
+            fn ($index) => !in_array($index, $usedIndices) && is_string($rowValues[$index]) && !empty(trim((string)$rowValues[$index])),
+            ARRAY_FILTER_USE_KEY
+        );
+
+        $brandCandidates = $this->findBrandCandidates($candidates);
+        $bestBrand = $this->getBestBrandCandidate($brandCandidates);
+
+        if ($bestBrand !== null) {
+            $map['brand'] = $bestBrand['index'];
+            unset($candidates[$map['brand']]);
+
+            $nameIndex = $this->findNameCandidate($candidates, $bestBrand['value']);
+            if ($nameIndex !== null) {
+                $map['name'] = $nameIndex;
+                unset($candidates[$nameIndex]);
+            }
+        }
+
+        // 4. Find Category and a fallback for Name.
+        uasort($candidates, fn ($a, $b) => mb_strlen($b) <=> mb_strlen($a));
+
+        if (!empty($candidates)) {
+            $map['category'] = key($candidates);
+        }
+
+        if (!isset($map['name']) && !empty($candidates)) {
+            $map['name'] = key($candidates);
+            array_shift($candidates);
+            if (!isset($map['brand']) && !empty($candidates)) {
+                $map['brand'] = key($candidates);
+            }
+        }
+
+        $this->columnMap = $map;
+    }
+
+    private function handleShiftDetection(array $rowValues): ?array
+    {
+        if ($this->looksLikeSku($rowValues[$this->referenceColumnIndex] ?? null)) {
+            return $this->columnMap; // No shift
+        }
+
+        Log::info('Shift detected, attempting to correct.', ['row' => $this->getRowNumber()]);
+
+        $potentialSku = $rowValues[$this->referenceColumnIndex + 1] ?? null;
+        $firstValue = $rowValues[0] ?? null;
+
+        if (($firstValue === null || trim((string)$firstValue) === '') && $this->looksLikeSku($potentialSku)) {
+            Log::info('Confirmed right shift. Adjusting map for subsequent rows.', ['row' => $this->getRowNumber()]);
+            $this->adjustColumnMapForShift();
+            return $this->columnMap;
+        }
+
+        Log::warning('Unexpected shift pattern. Re-calibrating.', ['row' => $this->getRowNumber()]);
+        $this->initializeColumnMap($rowValues);
+        return $this->columnMap;
+    }
+
+    private function adjustColumnMapForShift(): void
+    {
+        foreach ($this->columnMap as &$index) {
+            $index++;
+        }
+        $this->referenceColumnIndex++;
+    }
+
+    // --- Data Extraction ---
+
+    private function extractDataFromRow(array $rowValues, array $map): object
+    {
+        return (object)[
+            'sku' => isset($map['sku']) ? preg_replace('/^[-_\s]+/', '', trim((string)$rowValues[$map['sku']])) : null,
+            'price' => isset($map['price']) ? $rowValues[$map['price']] : null,
+            'name' => isset($map['name']) ? $rowValues[$map['name']] : null,
+            'brand' => isset($map['brand']) ? $rowValues[$map['brand']] : null,
+            'categoryName' => isset($map['category']) ? $rowValues[$map['category']] : 'Uncategorized',
+            'description' => isset($map['description']) ? $rowValues[$map['description']] : '',
+        ];
+    }
+
+    private function skipRow(array $rowData, string $reason): void
+    {
+        $this->skippedCount++;
+        $this->skippedRowNumbers[] = $this->getRowNumber();
+        Log::warning('Skipped row #' . $this->getRowNumber() . ': ' . $reason, $rowData);
+    }
+
+    // --- Candidate Finders for Initialization ---
+
+    private function findDataByProfile(array $rowValues, callable $profile, array &$usedIndices): ?array
     {
         foreach ($rowValues as $index => $value) {
-            if (in_array($index, $usedIndices)) continue;
+            if (in_array($index, $usedIndices)) {
+                continue;
+            }
             if ($profile($value)) {
-                return [(string) $value, $index];
+                return [(string)$value, $index];
             }
         }
         return null;
     }
 
-    /**
-     * @return string|array
-     */
-    public function model(array $row): ?Product
+    private function findBrandCandidates(array $candidates): array
     {
-        // --- Data Extraction from Headers ---
-        $expectedSku = $row['kod_modeli_artikul_proizvoditela'] ?? null;
-        $expectedPrice = $row['cena_rozn_grn'] ?? null;
-        $expectedName = $row['naimenovanie_tovara'] ?? null;
-        $expectedBrand = $row['proizvoditel'] ?? null;
-        $categoryName = $row['kategoriia_tovara'] ?? 'Uncategorized';
-        $warranty = $row['garantiia'] ?? '';
-        $availability = $row['nalicie'] ?? '';
-
-        // --- "Trust, but Verify" using Headers ---
-        $isStructureValid = $this->looksLikeSku($expectedSku) && $this->looksLikePrice($expectedPrice);
-
-        $sku = null;
-        $price = null;
-        $name = null;
-        $brand = null;
-        $description = $row['opisanie_tovara'] ?? ''; // Keep original description if possible
-
-        if ($isStructureValid) {
-            // --- Fast Path (Structure is as expected) ---
-            $sku = $expectedSku;
-            $price = $expectedPrice;
-            $name = $expectedName;
-            $brand = $expectedBrand;
-        } else {
-            // --- Slow Path (Anomaly Detected - Use Heuristics) ---
-            Log::info('Header mismatch, running heuristic analysis for row: ' . json_encode($row));
-            $rowValues = array_values($row);
-            $usedIndices = [];
-
-            // 1. Find SKU (most reliable)
-            $foundSku = $this->findDataByProfile($rowValues, [$this, 'looksLikeSku'], $usedIndices);
-            if ($foundSku) {
-                $sku = $foundSku[0];
-                $usedIndices[] = $foundSku[1];
-            }
-
-            // 2. Find Price (very reliable)
-            $foundPrice = $this->findDataByProfile($rowValues, [$this, 'looksLikePrice'], $usedIndices);
-            if ($foundPrice) {
-                $price = $foundPrice[0];
-                $usedIndices[] = $foundPrice[1];
-            }
-
-            // 3. Find Description (longest remaining string)
-            $longestString = '';
-            $longestStringIndex = -1;
-            foreach ($rowValues as $index => $value) {
-                if (!in_array($index, $usedIndices) && is_string($value) && strlen($value) > strlen($longestString)) {
-                    $longestString = $value;
-                    $longestStringIndex = $index;
-                }
-            }
-            if ($longestStringIndex !== -1) {
-                $description = $longestString;
-                $usedIndices[] = $longestStringIndex;
-            }
-
-            // 4. Find Name/Brand pair
-            $remaining_values = [];
-            foreach ($rowValues as $index => $value) {
-                if (!in_array($index, $usedIndices) && is_string($value) && !empty(trim($value))) {
-                    $remaining_values[$index] = $value;
-                }
-            }
-
-            $found_pair = false;
-            if (count($remaining_values) >= 2) {
-                foreach ($remaining_values as $name_index => $potential_name) {
-                    foreach ($remaining_values as $brand_index => $potential_brand) {
-                        if ($name_index === $brand_index) continue;
-
-                        // Use the new profiler to validate the potential brand
-                        if ($this->looksLikeBrand($potential_brand) && strpos($potential_name, $potential_brand) !== false) {
-                            $name = $potential_name;
-                            $brand = $potential_brand;
-                            $usedIndices[] = $name_index;
-                            $usedIndices[] = $brand_index;
-                            $found_pair = true;
-                            break 2; // Exit both loops
-                        }
+        $brandCandidates = [];
+        foreach ($candidates as $index => $value) {
+            if ($this->looksLikeBrand($value)) {
+                $score = 0;
+                foreach ($candidates as $otherValue) {
+                    if ($value !== $otherValue && stripos($otherValue, $value) !== false) {
+                        $score++;
                     }
                 }
-            }
-
-            // Fallback if pair not found
-            if (!$found_pair && count($remaining_values) > 0) {
-                // Sort by string length descending
-                uasort($remaining_values, fn($a, $b) => strlen($b) <=> strlen($a));
-
-                $name = array_shift($remaining_values); // Longest is name
-
-                // The "best candidate" is the next longest string.
-                if (!empty($remaining_values)) {
-                    $brand = array_shift($remaining_values);
-                } else {
-                    // If no second string is available, duplicate the name to the brand
-                    // to prevent a null error.
-                    $brand = $name;
+                if ($score > 0) {
+                    $brandCandidates[$index] = ['score' => $score, 'len' => mb_strlen($value), 'value' => $value];
                 }
             }
         }
-
-        // --- Final Validation & Model Creation ---
-        if (empty($sku) || empty($price)) {
-            Log::warning('Skipped row due to missing SKU or Price: ' . json_encode($row));
-            $this->skippedCount++;
-            return null;
-        }
-
-        if (isset($this->existingSkus[$sku])) {
-            $this->updatedCount++;
-        } else {
-            $this->importedCount++;
-            $this->existingSkus[$sku] = true; // Add to set to handle duplicates within the file
-        }
-
-        try {
-            $category = Category::firstOrCreate(['name' => $categoryName]);
-
-            return new Product([
-                'category_id'  => $category->id,
-                'brand'        => $brand,
-                'name'         => $name,
-                'sku'          => $sku,
-                'description'  => $description,
-                'price'        => (float)str_replace([' ', ','], ['.', '.'], (string)$price),
-                'warranty'     => $warranty,
-                'availability' => $availability,
-            ]);
-        } catch (\Throwable $e) {
-            Log::error('Error processing row: ' . json_encode($row) . ' - ' . $e->getMessage());
-            $this->skippedCount++;
-            return null;
-        }
+        return $brandCandidates;
     }
+
+    private function getBestBrandCandidate(array $brandCandidates): ?array
+    {
+        if (empty($brandCandidates)) {
+            return null;
+        }
+        uasort($brandCandidates, function ($a, $b) {
+            if ($a['score'] !== $b['score']) {
+                return $b['score'] <=> $a['score']; // Higher score first
+            }
+            return $a['len'] <=> $b['len']; // Then shorter length first
+        });
+        $bestIndex = key($brandCandidates);
+        return ['index' => $bestIndex, 'value' => $brandCandidates[$bestIndex]['value']];
+    }
+
+    private function findNameCandidate(array $candidates, string $brandValue): ?int
+    {
+        $nameIndex = null;
+        $maxLength = -1;
+        foreach ($candidates as $index => $value) {
+            if (stripos($value, $brandValue) !== false) {
+                if (mb_strlen($value) > $maxLength) {
+                    $maxLength = mb_strlen($value);
+                    $nameIndex = $index;
+                }
+            }
+        }
+        return $nameIndex;
+    }
+
+    // --- Getters for Stats ---
 
     public function getImportedCount(): int
     {
@@ -254,9 +346,14 @@ class ProductsImport implements ToModel, WithHeadingRow, WithChunkReading, WithB
         return $this->skippedCount;
     }
 
-    public function getUpdatedCount(): int
+    public function getDuplicateCount(): int
     {
-        return $this->updatedCount;
+        return $this->duplicateCount;
+    }
+
+    public function getSkippedRowNumbers(): array
+    {
+        return $this->skippedRowNumbers;
     }
 
     public function chunkSize(): int

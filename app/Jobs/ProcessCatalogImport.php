@@ -34,7 +34,7 @@ class ProcessCatalogImport implements ShouldQueue
      */
     public function handle(): void
     {
-        Cache::put('import_job_' . $this->importId, ['status' => 'processing', 'progress' => 0, 'imported' => 0, 'skipped' => 0, 'updated' => 0], now()->addHour());
+        Cache::put('import_job_' . $this->importId, ['status' => 'processing', 'progress' => 0, 'imported' => 0, 'skipped' => 0], now()->addHour());
 
         try {
             $import = new ProductsImport();
@@ -42,24 +42,35 @@ class ProcessCatalogImport implements ShouldQueue
 
             $importedCount = $import->getImportedCount();
             $skippedCount = $import->getSkippedCount();
-            $updatedCount = $import->getUpdatedCount();
+            $duplicateCount = $import->getDuplicateCount();
+            $skippedRowNumbers = $import->getSkippedRowNumbers();
 
-            Log::info("Catalog import [{$this->importId}] successful. Imported: {$importedCount}, Updated: {$updatedCount}, Skipped: {$skippedCount}");
+            Log::info("Catalog import [{$this->importId}] successful. Imported: {$importedCount}, Skipped (Error): {$skippedCount}, Skipped (Duplicate): {$duplicateCount}");
 
             Cache::put('import_job_' . $this->importId, [
                 'status' => 'completed',
                 'progress' => 100,
                 'imported' => $importedCount,
-                'updated' => $updatedCount,
                 'skipped' => $skippedCount,
+                'duplicates' => $duplicateCount,
+                'skipped_rows' => $skippedRowNumbers,
             ], now()->addHour());
 
         } catch (\Throwable $e) {
-            Log::error("Catalog import [{$this->importId}] failed: " . $e->getMessage());
+            $errorMessage = $e->getMessage();
+            $sqlPosition = strpos($errorMessage, 'SQL:');
+
+            if ($sqlPosition !== false) {
+                // Truncate the SQL part of the message to 500 chars for readability
+                $truncatedSql = mb_substr($errorMessage, $sqlPosition, 800);
+                $errorMessage = mb_substr($errorMessage, 0, $sqlPosition) . $truncatedSql . '... [SQL Truncated]';
+            }
+
+            Log::error("Catalog import [{$this->importId}] failed: " . $errorMessage);
 
             Cache::put('import_job_' . $this->importId, [
                 'status' => 'failed',
-                'message' => $e->getMessage(),
+                'message' => $errorMessage,
             ], now()->addHour());
 
             $this->fail($e);

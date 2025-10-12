@@ -102,7 +102,17 @@
                             if (data.status === 'completed') {
                                 statusDiv.className = 'alert alert-success';
                                 statusDiv.textContent = 'Import Complete!';
-                                resultDiv.innerHTML = `<p>New rows imported: ${data.imported} rows.</p><p>Updated rows: ${data.updated || 0} rows.</p><p>Skipped rows: ${data.skipped} rows.</p>`;
+                                let resultHTML = `
+                                    <p>New rows imported: ${data.imported} rows.</p>
+                                    <p>Skipped (duplicate): ${data.duplicates || 0} rows.</p>
+                                    <p>Skipped (error): ${data.skipped} rows.</p>
+                                `;
+
+                                if (data.skipped_rows && data.skipped_rows.length > 0) {
+                                    resultHTML += `<h6>Skipped row numbers (errors):</h6><div class="alert alert-warning" style="max-height: 200px; overflow-y: auto;"><small>${data.skipped_rows.join(', ')}</small></div>`;
+                                }
+
+                                resultDiv.innerHTML = resultHTML;
                             } else {
                                 statusDiv.className = 'alert alert-danger';
                                 statusDiv.textContent = 'Import Failed!';
