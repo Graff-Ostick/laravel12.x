@@ -102,7 +102,7 @@
                             if (data.status === 'completed') {
                                 statusDiv.className = 'alert alert-success';
                                 statusDiv.textContent = 'Import Complete!';
-                                resultDiv.innerHTML = `<p>Successfully imported: ${data.imported} rows.</p><p>Skipped: ${data.skipped} rows.</p>`;
+                                resultDiv.innerHTML = `<p>New rows imported: ${data.imported} rows.</p><p>Updated rows: ${data.updated || 0} rows.</p><p>Skipped rows: ${data.skipped} rows.</p>`;
                             } else {
                                 statusDiv.className = 'alert alert-danger';
                                 statusDiv.textContent = 'Import Failed!';

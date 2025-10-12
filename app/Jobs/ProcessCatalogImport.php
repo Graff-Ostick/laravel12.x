@@ -34,8 +34,7 @@ class ProcessCatalogImport implements ShouldQueue
      */
     public function handle(): void
     {
-        // Set initial status
-        Cache::put('import_job_' . $this->importId, ['status' => 'processing', 'progress' => 0, 'imported' => 0, 'skipped' => 0], now()->addHour());
+        Cache::put('import_job_' . $this->importId, ['status' => 'processing', 'progress' => 0, 'imported' => 0, 'skipped' => 0, 'updated' => 0], now()->addHour());
 
         try {
             $import = new ProductsImport();
@@ -43,19 +42,21 @@ class ProcessCatalogImport implements ShouldQueue
 
             $importedCount = $import->getImportedCount();
             $skippedCount = $import->getSkippedCount();
+            $updatedCount = $import->getUpdatedCount();
 
-            Log::info("Catalog import [{$this->importId}] successful. Imported: {$importedCount}, Skipped: {$skippedCount}");
+            Log::info("Catalog import [{$this->importId}] successful. Imported: {$importedCount}, Updated: {$updatedCount}, Skipped: {$skippedCount}");
 
             Cache::put('import_job_' . $this->importId, [
                 'status' => 'completed',
                 'progress' => 100,
                 'imported' => $importedCount,
+                'updated' => $updatedCount,
                 'skipped' => $skippedCount,
             ], now()->addHour());
 
         } catch (\Throwable $e) {
             Log::error("Catalog import [{$this->importId}] failed: " . $e->getMessage());
-            
+
             Cache::put('import_job_' . $this->importId, [
                 'status' => 'failed',
                 'message' => $e->getMessage(),
@@ -63,7 +64,6 @@ class ProcessCatalogImport implements ShouldQueue
 
             $this->fail($e);
         } finally {
-            // Clean up the imported file
             Storage::delete($this->path);
         }
     }
