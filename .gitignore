@@ -18,7 +18,12 @@
 /public/storage
 /storage/*.key
 /storage/pail
+/storage/debugbar
+/stubs
 /vendor
 Homestead.json
 Homestead.yaml
 Thumbs.db
+/GEMINI.md
+/mok.csv
+/mok.xlsx

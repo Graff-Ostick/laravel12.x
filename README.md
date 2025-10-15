@@ -1,61 +1,90 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# User Management API & Frontend
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+This is a Laravel-based project that provides a simple user management system. It includes a backend API for CRUD operations and a reactive frontend interface for displaying and managing users.
 
-## About Laravel
+## Features
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+- **RESTful API**: A full suite of API endpoints to create, read, update, and delete users and their images.
+- **Database Seeding**: Comes with a database seeder that generates 10,000 users and 100,000 user images for testing and demonstration.
+- **Dynamic API Sorting**: The main user list endpoint (`GET /api/users`) supports dynamic sorting by `name`, `city`, and `images_count`.
+- **AJAX-Powered Frontend**: A single-page interface built with vanilla JavaScript that communicates with the backend asynchronously.
+- **Interactive Table**:
+    - Displays users with their name, city, and image count.
+    - Supports pagination.
+    - Clickable table headers for sorting data without a page reload.
+- **User Management**:
+    - Create new users with an image upload.
+    - Edit existing users' name and city, with an option to replace their image.
+    - Delete users and their associated images from storage.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Setup and Usage
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+Follow these steps to get the project up and running on your local machine.
 
-## Learning Laravel
+### 1. Prerequisites
+- PHP >= 8.2
+- Composer
+- A database (e.g., MySQL, PostgreSQL)
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+### 2. Installation
+Clone the repository and install dependencies:
+```bash
+# Navigate into the project directory
+cd your-project-directory
 
-You may also try the [Laravel Bootcamp](https://bootcamp.laravel.com), where you will be guided through building a modern Laravel application from scratch.
+# Install PHP dependencies
+composer install
+```
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+### 3. Environment Configuration
+Create your environment file and configure your database connection:
+```bash
+# Copy the example .env file
+cp .env.example .env
 
-## Laravel Sponsors
+# Generate a new application key
+php artisan key:generate
+```
+Open the `.env` file and set your database credentials (`DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, etc.).
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+### 4. Database and Seeding
+Run the migrations to create the database tables and seed them with sample data:
+```bash
+# This command will create all tables and run the seeders
+php artisan migrate --seed
+```
 
-### Premium Partners
+### 5. Storage Link
+Create the symbolic link so that uploaded images are publicly accessible:
+```bash
+php artisan storage:link
+```
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+### 6. Running the Application
+Start the local development server:
+```bash
+php artisan serve
+```
+The application will be available at `http://127.0.0.1:8000`.
 
-## Contributing
+You can access the main user interface by navigating to:
+**[http://127.0.0.1:8000/users](http://127.0.0.1:8000/users)**
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+## API Endpoints
 
-## Code of Conduct
+The following API endpoints are available:
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+| Method      | URI                  | Action                                      |
+|-------------|----------------------|---------------------------------------------|
+| `GET`       | `/api/users`         | Get a paginated list of users.              |
+| `POST`      | `/api/users`         | Create a new user and upload an image.      |
+| `GET`       | `/api/users/{user}`  | Get details for a single user.              |
+| `PUT/PATCH` | `/api/users/{user}`  | Update a user's name, city, or image.       |
+| `DELETE`    | `/api/users/{user}`  | Delete a user and their associated images.  |
 
-## Security Vulnerabilities
+### Sorting
+The `GET /api/users` endpoint supports sorting via query parameters:
+- `sort_by`: Column to sort by (`name`, `city`, `images_count`). Defaults to `images_count`.
+- `sort_dir`: Sort direction (`asc` or `desc`). Defaults to `desc`.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+**Example:** `GET /api/users?sort_by=name&sort_dir=asc`

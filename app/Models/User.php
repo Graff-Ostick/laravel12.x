@@ -19,9 +19,15 @@ class User extends Authenticatable
      */
     protected $fillable = [
         'name',
+        'city',
         'email',
         'password',
     ];
+
+    public function images()
+    {
+        return $this->hasMany(UserImage::class);
+    }
 
     /**
      * The attributes that should be hidden for serialization.
